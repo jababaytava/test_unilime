@@ -1,0 +1,11 @@
+services:
+  tempmail-api:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - HEADLESS=True
+      - TEMPMAIL_USER_DATA_DIR=/app/user_data
+    volumes:
+      - ./user_data:/app/user_data
+    restart: always
