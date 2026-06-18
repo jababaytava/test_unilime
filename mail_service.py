@@ -156,15 +156,13 @@ class TempMailService:
 
     async def _is_email_input_visible(self) -> bool:
         try:
-            # First check with playwright visibility
             visible = await self.page.locator("#eposta_adres").first.is_visible(
                 timeout=500
             )
             if visible:
                 return True
 
-            # If playwright thinks it's hidden, it might be because of Google Translate overlay
-            # or some other overlapping element. Check existence and offset.
+
             exists = await self.page.evaluate("""
                 () => {
                     const el = document.querySelector('#eposta_adres');
@@ -173,10 +171,7 @@ class TempMailService:
                 }
             """)
 
-            # If it exists but is not "visible" to playwright, it might be the captcha or translate widget
-            # Let's also check if we're not stuck on a captcha page
             if exists:
-                # Ensure we are not on a known challenge page
                 content = (await self.page.content()).lower()
                 if "verify you are human" in content or "cloudflare" in content:
                     return False
@@ -235,7 +230,6 @@ class TempMailService:
                 except Exception:
                     continue
 
-            # Get content excluding Google Translate elements if possible
             content = await self.page.evaluate("""
                 () => {
                     const clone = document.documentElement.cloneNode(true);
@@ -245,8 +239,6 @@ class TempMailService:
                 }
             """)
 
-            # Check for reCAPTCHA frame strictly
-            # We look for the main recaptcha frame that is NOT hidden
             for frame in all_frames:
                 u = frame.url.lower()
                 if (
@@ -254,14 +246,12 @@ class TempMailService:
                     and "translate.google.com" not in u
                 ):
                     try:
-                        # Check if the frame is actually visible and has size
+
                         el = await frame.frame_element()
                         is_visible = await el.is_visible()
                         if is_visible:
                             box = await el.bounding_box()
                             if box and box["width"] > 10 and box["height"] > 10:
-                                # FINAL CHECK: If it's a real captcha, the body shouldn't have normal site elements
-                                # We look for 'yenile-link' which is specific to tempail
                                 if (
                                     "yenile-link" not in content
                                     and "contact" not in content
@@ -292,9 +282,7 @@ class TempMailService:
             "cloudflare",
             "captcha",
         )
-        # Only check these terms if we are NOT on a normal page
         if any(term in content for term in challenge_terms):
-            # Final check to avoid false positives on normal pages
             if (
                 not await self._is_email_input_visible()
                 and "yenile-link" not in content
@@ -368,7 +356,6 @@ class TempMailService:
         """Attempts to solve reCAPTCHA v2 if present."""
         try:
             for frame in self.page.frames:
-                # Filter out Google Translate frames explicitly
                 if "translate.google.com" in frame.url:
                     continue
 
@@ -737,9 +724,7 @@ class TempMailService:
             old_email = await self._read_current_email_unlocked()
             logger.info("Refreshing email address (current: %s)...", old_email)
 
-            # Спроба 1: Клік по кнопці "Змінити" (якщо вона є)
             try:
-                # На tempail.com кнопка зміни часто має клас 'degistir-link' або подібний
                 change_btn = self.page.locator(
                     ".degistir-link, a[href*='refresh'], .change-link, #degistir"
                 ).first
@@ -750,22 +735,17 @@ class TempMailService:
             except Exception as e:
                 logger.debug("Clicking change button failed: %s", e)
 
-            # Перевіримо чи вже змінився
             new_email = await self._read_current_email_unlocked()
             if new_email and new_email != old_email:
                 logger.info("Email refreshed via button click: %s", new_email)
                 return new_email
 
-            # Спроба 2: Прямий перехід на /refresh/
             logger.info("Navigating to /refresh/ for guaranteed change...")
             await self._safe_goto(f"{self.base_url.rstrip('/')}/refresh/")
 
-            # Якщо ми на /refresh/, сервер має перенаправити нас назад на головну з новим емейлом
-            # Але іноді це не спрацьовує без очищення сесії
 
             await self._wait_until_ready()
 
-            # Додаткова перевірка, щоб переконатися, що емейл дійсно змінився
             max_wait = 15
             start_time = time.monotonic()
             while time.monotonic() - start_time < max_wait:
@@ -774,13 +754,11 @@ class TempMailService:
                     logger.info("Email refreshed successfully: %s", new_email)
                     return new_email
 
-                # Check for "reCAPTCHA" or other challenges again
                 challenge = await self._detect_challenge()
                 if challenge:
                     logger.warning("Challenge detected during refresh: %s", challenge)
                     await self._wait_until_ready()
 
-                # Якщо пройшло більше половини часу і емейл не змінився, спробуємо ще раз очистити куки
                 if time.monotonic() - start_time > 7 and self.context:
                     logger.warning(
                         "Email still hasn't changed, trying to clear cookies and storage..."
